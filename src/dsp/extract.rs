@@ -24,6 +24,8 @@ pub struct ExtractSettings {
 pub struct SpectralExtractor {
     prev_phase: [[f32; BINS]; 2],
     inst_freq_ring: Box<[[[f32; BINS]; MAX_FRAMES]; 2]>,
+    // Per-bin smoothed gain mask eliminates frame-to-frame binary chattering ("musical noise")
+    smooth_mask: [[f32; BINS]; 2],
     cur_frame: usize,
     blocks_seen: usize,
 
@@ -47,6 +49,7 @@ impl SpectralExtractor {
                 .into_boxed_slice()
                 .try_into()
                 .unwrap(),
+            smooth_mask: [[0.0; BINS]; 2],
             cur_frame: 0,
             blocks_seen: 0,
             mag: [0.0; BINS],
@@ -58,6 +61,7 @@ impl SpectralExtractor {
     pub fn reset(&mut self) {
         for ch in 0..2 {
             self.prev_phase[ch].fill(0.0);
+            self.smooth_mask[ch].fill(0.0);
             for f in 0..MAX_FRAMES {
                 self.inst_freq_ring[ch][f].fill(0.0);
             }
@@ -129,22 +133,27 @@ impl SpectralExtractor {
                 }
                 freq_dev *= divisor;
 
-                let m = self.mag[k];
-                let trans_amp = if freq_dev > 2.0 * trans_dev {
-                    m
+                let trans_mask = if freq_dev > 2.0 * trans_dev {
+                    1.0
                 } else if freq_dev > trans_dev {
-                    ((freq_dev - trans_dev) * inv_trans) * m
+                    (freq_dev - trans_dev) * inv_trans
                 } else {
                     0.0
                 };
 
-                let stead_amp = if freq_dev > stead_dev {
+                let stead_mask = if freq_dev > stead_dev {
                     0.0
                 } else {
-                    ((stead_dev - freq_dev) * inv_stead) * m
+                    (stead_dev - freq_dev) * inv_stead
                 };
 
-                self.out_mag[k] = stead_amp * steady_gain + trans_amp * trans_gain;
+                let target_mask = (stead_mask * steady_gain + trans_mask * trans_gain).clamp(0.0, 1.0);
+                // Smooth bin mask across hops (fast attack, gentle release) to eliminate musical-noise crackle
+                let prev_m = self.smooth_mask[ch][k];
+                let coeff = if target_mask > prev_m { 0.45 } else { 0.25 };
+                let sm = prev_m + coeff * (target_mask - prev_m);
+                self.smooth_mask[ch][k] = sm;
+                self.out_mag[k] = self.mag[k] * sm;
             }
 
             polar_to_cart(

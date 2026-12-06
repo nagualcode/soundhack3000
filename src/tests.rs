@@ -319,6 +319,8 @@ fn rhodes_chord_has_no_buffer_crackle() {
         "Irregular LCM Swarm",
         "Percussion Skeleton",
         "Pure Pitched Mist",
+        "Ring-Convolve Metal",
+        "Self-Convolve Glass",
     ];
 
     let mut engine = SoundHackEngine::new();

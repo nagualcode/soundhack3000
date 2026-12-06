@@ -116,15 +116,18 @@ impl SpectralConvolver {
         self.was_frozen = false;
     }
 
-    /// Exact port of `Convolve.c::BrightenFFT` (+6 dB/octave linear frequency tilt).
+    /// Gentle SoundHack `BrightenFFT` (+6 dB/octave tilt, capped near Nyquist so
+    /// high-frequency quantization/aliasing noise is never boosted into harsh hiss).
     fn brighten_fft(re: &mut [f32; BINS], im: &mut [f32; BINS], half: usize) {
-        let scale = 2.0 / (half as f32).max(1.0);
+        let inv_half = 1.0 / (half as f32).max(1.0);
         re[0] = 0.0;
         im[0] = 0.0;
         for k in 1..=half {
-            let g = (k as f32) * scale;
-            re[k] *= g;
-            im[k] *= g;
+            let f = (k as f32) * inv_half; // 0..1 (Nyquist)
+            // +6 dB/oct up to ~0.45*Nyquist, then gentle roll-off toward Nyquist
+            let tilt = (f * 3.2).min(1.6) * (1.0 - 0.55 * f * f);
+            re[k] *= tilt;
+            im[k] *= tilt;
         }
     }
 
@@ -176,45 +179,55 @@ impl SpectralConvolver {
                     }
                 }
                 ConvolveSource::MetallicComb => {
-                    let spacing = 2.0 + (delay as f32) * 0.4;
-                    let sharpness = 1.0 + decay * 6.0;
+                    // Zero-phase metallic comb avoids circular wrap-around clicks inside STFT frame
+                    let spacing = 2.5 + (delay as f32) * 0.45;
+                    let sharpness = 1.0 + decay * 4.5;
                     for k in 0..=half {
-                        let c = ((k as f32) * core::f32::consts::PI / spacing).cos().abs().powf(sharpness);
-                        let ph = (k as f32) * (0.37 + ch as f32 * 0.11);
-                        self.ir_re[k] = c * ph.cos();
-                        self.ir_im[k] = c * ph.sin();
+                        let c = ((k as f32) * core::f32::consts::PI / spacing)
+                            .cos()
+                            .abs()
+                            .powf(sharpness);
+                        self.ir_re[k] = c;
+                        self.ir_im[k] = 0.0;
                     }
                 }
                 ConvolveSource::NoiseBurst => {
                     let tilt = 1.0 - decay * 0.8;
                     for k in 0..=half {
                         let f = (k as f32) / (half as f32);
-                        let env = (1.0 - f * tilt).max(0.05);
+                        let env = (1.0 - f * tilt).max(0.05) * (1.0 - 0.6 * f * f);
                         let sign = if ch == 1 && (k & 1) == 1 { -1.0 } else { 1.0 };
                         self.ir_re[k] = self.noise_re[k] * env;
                         self.ir_im[k] = self.noise_im[k] * env * sign;
                     }
                 }
                 ConvolveSource::HarmonicResonator => {
+                    // Zero-phase harmonic resonator avoids circular wrap-around clicks
                     let fund = (3.0 + (delay as f32) * 0.5).max(2.0);
-                    let q = 2.0 + decay * 14.0;
+                    let q = 2.0 + decay * 10.0;
                     for k in 0..=half {
                         let dist = ((k as f32) % fund - fund * 0.5).abs() / (fund * 0.5);
                         let peak = (1.0 - dist).clamp(0.0, 1.0).powf(q);
-                        let ph = (k as f32) * 0.21;
-                        self.ir_re[k] = peak * ph.cos();
-                        self.ir_im[k] = peak * ph.sin();
+                        self.ir_re[k] = peak;
+                        self.ir_im[k] = 0.0;
                     }
                 }
             }
 
-            // Normalize IR RMS so convolution output stays level-matched
+            // Normalize IR by blend of peak and RMS so narrow combs never explode HF gain
             let mut sum_sq = 0.0_f32;
+            let mut peak_mag = 0.0_f32;
             for k in 0..=half {
-                sum_sq += self.ir_re[k] * self.ir_re[k] + self.ir_im[k] * self.ir_im[k];
+                let m2 = self.ir_re[k] * self.ir_re[k] + self.ir_im[k] * self.ir_im[k];
+                sum_sq += m2;
+                let m = m2.sqrt();
+                if m > peak_mag {
+                    peak_mag = m;
+                }
             }
             let rms = (sum_sq / (half as f32 + 1.0)).sqrt();
-            let norm = if rms > 1e-6 { 1.0 / rms } else { 1.0 };
+            let ref_lvl = peak_mag.max(rms);
+            let norm = if ref_lvl > 1e-6 { 1.0 / ref_lvl } else { 1.0 };
 
             if cfg.ring_mod {
                 // SoundHack RingModulate spectral product (real * real, imag * imag + cross)

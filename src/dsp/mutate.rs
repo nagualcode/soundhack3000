@@ -272,6 +272,18 @@ impl SpectralMutator {
         if source_delta < 0.0 { -v } else { v }
     }
 
+    #[inline]
+    fn usi_mutate_phase(source_delta: f32, target_delta: f32, omega: f32) -> f32 {
+        // Shortest-arc circular phase-delta interpolation (prevents 180-deg jumps across +/-pi)
+        wrap_phase(source_delta + omega * wrap_phase(target_delta - source_delta))
+    }
+
+    #[inline]
+    fn uui_mutate_phase(source_delta: f32, target_delta: f32, omega: f32) -> f32 {
+        let v = wrap_phase(source_delta + omega * wrap_phase(target_delta - source_delta)).abs();
+        if source_delta < 0.0 { -v } else { v }
+    }
+
     pub fn process_frame(
         &mut self,
         bins_re: &mut [[f32; BINS]; 2],
@@ -438,11 +450,11 @@ impl SpectralMutator {
                     }
                     MutateType::Usim => (
                         Self::usi_mutate(src_amp_d, tgt_amp_d, omega),
-                        Self::usi_mutate(src_ph_d, tgt_ph_d, omega),
+                        Self::usi_mutate_phase(src_ph_d, tgt_ph_d, omega),
                     ),
                     MutateType::Uuim => (
                         Self::uui_mutate(src_amp_d, tgt_amp_d, omega),
-                        Self::uui_mutate(src_ph_d, tgt_ph_d, omega),
+                        Self::uui_mutate_phase(src_ph_d, tgt_ph_d, omega),
                     ),
                     MutateType::LcmIuim => {
                         let (mut a, mut p) = if self.decision_a[k] {
@@ -470,13 +482,15 @@ impl SpectralMutator {
                         };
                         (
                             Self::uui_mutate(a, tgt_amp_d, omega),
-                            Self::uui_mutate(p, tgt_ph_d, omega),
+                            Self::uui_mutate_phase(p, tgt_ph_d, omega),
                         )
                     }
                 };
 
-                // Delta emphasis (exact Mutate.c formula, plus gentle leak to prevent unbounded DC drift in live audio)
-                let prev_m = self.mutant_j_mag[ch][k] * 0.995;
+                // Delta emphasis (exact Mutate.c formula, with clean decay when source & target go quiet)
+                let bin_energy = self.src_mag[ch][k].max(self.tgt_mag[k]);
+                let leak = if bin_energy < 1e-4 { 0.85 } else { 0.992 };
+                let prev_m = self.mutant_j_mag[ch][k] * leak;
                 let mut res_amp = if cfg.delta_emph >= 0.0 {
                     prev_m + (1.0 - cfg.delta_emph) * mut_amp_d
                 } else {

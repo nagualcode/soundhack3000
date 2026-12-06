@@ -110,6 +110,7 @@ pub struct SoundHackEngine {
 
     // Mode switching & panic state
     last_processor: i32,
+    last_fft_size: usize,
     mode_fade: f32,
     last_panic: bool,
 
@@ -146,6 +147,7 @@ impl SoundHackEngine {
             convolve: Box::new(SpectralConvolver::new()),
             varispeed: Box::new(SincVarispeed::new()),
             last_processor: 0,
+            last_fft_size: 1024,
             mode_fade: 1.0,
             last_panic: false,
             silent_samples: 0,
@@ -234,9 +236,10 @@ impl SoundHackEngine {
         let win_type = WindowType::from_index(params.window.value() as i32);
         let freeze = params.freeze.value();
 
-        // Detect processor switch -> brief click-free fade-in
-        if proc_idx != self.last_processor {
+        // Detect processor or FFT size switch -> brief click-free 10 ms fade-in
+        if proc_idx != self.last_processor || (proc_idx != 4 && proc_idx != 6 && fft_size != self.last_fft_size) {
             self.last_processor = proc_idx;
+            self.last_fft_size = fft_size;
             self.mode_fade = 0.0;
             self.sleeping = false;
             self.silent_samples = 0;
@@ -340,7 +343,7 @@ impl SoundHackEngine {
             freeze,
         };
 
-        let vari_cfg = VarispeedSettings {
+        let mut vari_cfg = VarispeedSettings {
             pitch_st: params.vari_pitch.value(),
             quality: params.vari_quality.value() as i32,
             lfo_rate: params.vari_lfo_rate.value(),
@@ -376,7 +379,12 @@ impl SoundHackEngine {
 
             let (wet_l, wet_r) = match proc_idx {
                 4 => self.binaural.process_sample(in_l, in_r, sr, &bin_cfg),
-                6 => self.varispeed.process_sample(in_l, in_r, sr, &vari_cfg),
+                6 => {
+                    // Per-sample smoothed pitch & feedback eliminates zipper noise during automation
+                    vari_cfg.pitch_st = params.vari_pitch.read();
+                    vari_cfg.feedback = params.vari_feedback.read() * 0.01;
+                    self.varispeed.process_sample(in_l, in_r, sr, &vari_cfg)
+                }
                 _ => {
                     let pvoc = &mut self.pvoc;
                     let mutate = &mut self.mutate;

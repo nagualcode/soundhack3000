@@ -42,6 +42,7 @@ pub struct DynamicsSettings {
 pub struct SpectralDynamics {
     cur_fac: [[f32; BINS]; 2],
     frames: [[[f32; BINS]; 4]; 2],
+    peak_env: [f32; 2],
     cur_frame: usize,
 
     // Scratch
@@ -60,6 +61,7 @@ impl SpectralDynamics {
         Self {
             cur_fac: [[1.0; BINS]; 2],
             frames: [[[0.0; BINS]; 4]; 2],
+            peak_env: [0.0; 2],
             cur_frame: 0,
             mag: [0.0; BINS],
             phase: [0.0; BINS],
@@ -69,6 +71,7 @@ impl SpectralDynamics {
     pub fn reset(&mut self) {
         for ch in 0..2 {
             self.cur_fac[ch].fill(1.0);
+            self.peak_env[ch] = 0.0;
             for f in 0..4 {
                 self.frames[ch][f].fill(0.0);
             }
@@ -144,7 +147,16 @@ impl SpectralDynamics {
                         max_amp = self.mag[k];
                     }
                 }
-                (cfg.threshold_lin * max_amp).max(1e-7)
+                // Smooth peak follower (instant attack, ~40 ms release) prevents
+                // abrupt frame-to-frame jumps in Expand/Compress threshold
+                let rel_coeff = (-frame_ms / 40.0).exp();
+                let smoothed_peak = if max_amp > self.peak_env[ch] {
+                    max_amp
+                } else {
+                    self.peak_env[ch] * rel_coeff + max_amp * (1.0 - rel_coeff)
+                };
+                self.peak_env[ch] = smoothed_peak;
+                (cfg.threshold_lin * smoothed_peak).max(1e-7)
             } else {
                 abs_thresh.max(1e-7)
             };

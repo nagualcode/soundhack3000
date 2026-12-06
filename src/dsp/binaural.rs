@@ -58,7 +58,7 @@ impl BinauralProcessor {
             prev_ir_l: [0.0; FIR_LEN],
             prev_ir_r: [0.0; FIR_LEN],
             xfade: 1.0,
-            xfade_step: 1.0 / 64.0,
+            xfade_step: 1.0 / 32.0,
             last_angle: -999.0,
             last_elev: -1,
             orbit_angle: 0.0,
@@ -161,9 +161,10 @@ impl BinauralProcessor {
         let target_angle = (cfg.azimuth_deg + self.orbit_angle).rem_euclid(360.0);
         self.current_azimuth = target_angle;
 
-        // Recompute HRTF kernel at control rate (every 32 samples) when angle/elevation changes
+        // Recompute HRTF kernel at control rate (every 32 samples) ONLY once the
+        // previous 32-sample crossfade has finished (eliminates mid-xfade zipper crackle).
         self.update_counter += 1;
-        if self.update_counter >= 32 {
+        if self.update_counter >= 32 && self.xfade >= 1.0 {
             self.update_counter = 0;
             let angle_diff = (target_angle - self.last_angle).abs();
             if angle_diff > 0.15 || cfg.elevation != self.last_elev {

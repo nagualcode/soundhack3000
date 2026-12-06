@@ -26,6 +26,7 @@ pub struct PhaseVocoder {
     last_phase_in: [[f32; BINS]; 2],
     last_phase_out: [[f32; BINS]; 2],
     smear_mag: [[f32; BINS]; 2],
+    gate_mask: [[f32; BINS]; 2],
     frozen_mag: [[f32; BINS]; 2],
     frozen_dphase: [[f32; BINS]; 2],
     was_frozen: bool,
@@ -50,6 +51,7 @@ impl PhaseVocoder {
             last_phase_in: [[0.0; BINS]; 2],
             last_phase_out: [[0.0; BINS]; 2],
             smear_mag: [[0.0; BINS]; 2],
+            gate_mask: [[1.0; BINS]; 2],
             frozen_mag: [[0.0; BINS]; 2],
             frozen_dphase: [[0.0; BINS]; 2],
             was_frozen: false,
@@ -66,6 +68,7 @@ impl PhaseVocoder {
             self.last_phase_in[ch].fill(0.0);
             self.last_phase_out[ch].fill(0.0);
             self.smear_mag[ch].fill(0.0);
+            self.gate_mask[ch].fill(1.0);
             self.frozen_mag[ch].fill(0.0);
             self.frozen_dphase[ch].fill(0.0);
         }
@@ -97,7 +100,8 @@ impl PhaseVocoder {
                 half,
             );
 
-            // 1. SoundHack SimpleSpectralGate (PhaseVocoder.c)
+            // 1. SoundHack SimpleSpectralGate (PhaseVocoder.c) with per-bin temporal
+            // mask smoothing to prevent binary 0/1 musical-noise chattering
             if cfg.gate_ratio > 0.0001 || cfg.min_amp > 1e-5 {
                 let mut max_amp = 0.0_f32;
                 for k in 0..=half {
@@ -107,28 +111,37 @@ impl PhaseVocoder {
                 }
                 let mask_amp = cfg.gate_ratio * max_amp;
                 for k in 0..=half {
-                    if self.mag[k] < mask_amp || self.mag[k] < cfg.min_amp {
-                        self.mag[k] = 0.0;
-                    }
+                    let target = if self.mag[k] < mask_amp || self.mag[k] < cfg.min_amp {
+                        0.0
+                    } else {
+                        1.0
+                    };
+                    let prev = self.gate_mask[ch][k];
+                    let coeff = if target > prev { 0.55 } else { 0.25 };
+                    let m = prev + coeff * (target - prev);
+                    self.gate_mask[ch][k] = m;
+                    self.mag[k] *= m;
                 }
+            } else {
+                self.gate_mask[ch][..=half].fill(1.0);
             }
 
             // 2. Instantaneous phase advance (PhaseVocoder.c::PhaseInterpolate with optional PhaseLocking)
             for k in 0..=half {
                 let expected = (k as f32) * phase_per_band;
-                if self.mag[k] <= 1e-12 {
+                if self.mag[k] <= 1e-6 {
                     self.inst_dphase[k] = expected;
                     self.last_phase_in[ch][k] = self.phase[k];
                 } else {
                     let raw_diff = if cfg.phase_lock {
                         let mut best_amp = self.mag[k];
                         let mut best_diff = self.phase[k] - self.last_phase_in[ch][k];
-                        if k > 1 && self.mag[k - 1] > best_amp {
+                        if k > 1 && self.mag[k - 1] > best_amp && self.mag[k - 1] > 1e-6 {
                             best_amp = self.mag[k - 1];
                             best_diff = (self.phase[k - 1] - self.last_phase_in[ch][k - 1])
                                 - phase_per_band;
                         }
-                        if k < half && self.mag[k + 1] > best_amp {
+                        if k < half && self.mag[k + 1] > best_amp && self.mag[k + 1] > 1e-6 {
                             best_diff = (self.phase[k + 1] - self.last_phase_in[ch][k + 1])
                                 + phase_per_band;
                         }

@@ -11,7 +11,7 @@ const BUF_LEN: usize = 65536; // ~1.36 s @ 48 kHz (power of 2)
 const BUF_MASK: usize = BUF_LEN - 1;
 const SINC_PHASES: usize = 128;
 const MAX_HALF_TAPS: usize = 16; // 32 taps for Best, 16 for Medium, 8 for Fast
-const SINC_TABLE_LEN: usize = (MAX_HALF_TAPS * 2 + 2) * SINC_PHASES;
+const SINC_TABLE_LEN: usize = (MAX_HALF_TAPS * 2) * (SINC_PHASES + 1);
 
 pub struct VarispeedSettings {
     pub pitch_st: f32,  // -24..+24
@@ -67,9 +67,10 @@ impl SincVarispeed {
     }
 
     fn build_sinc_table(table: &mut [f32; SINC_TABLE_LEN], half_taps: usize) {
-        // Windowed sinc (Hann-windowed sinc matching SoundHack's sinc resampling kernel)
+        // Windowed sinc with SINC_PHASES + 1 entries so read_sinc can linearly
+        // interpolate between adjacent fractional phases (exact SampleRateConvert.c style)
         let width = (half_taps * 2) as f32;
-        for p in 0..SINC_PHASES {
+        for p in 0..=SINC_PHASES {
             let frac = (p as f32) / (SINC_PHASES as f32);
             let base = p * (half_taps * 2);
             let mut sum = 0.0_f32;
@@ -113,15 +114,20 @@ impl SincVarispeed {
         };
         let ipos = pos.floor() as isize;
         let frac = pos - (ipos as f32);
-        let phase_idx = ((frac * SINC_PHASES as f32) as usize).min(SINC_PHASES - 1);
-        let base = phase_idx * (half_taps * 2);
+        let phase_f = frac * (SINC_PHASES as f32);
+        let phase_idx = (phase_f as usize).min(SINC_PHASES - 1);
+        let phase_frac = (phase_f - (phase_idx as f32)).clamp(0.0, 1.0);
         let taps = half_taps * 2;
+        let base0 = phase_idx * taps;
+        let base1 = (phase_idx + 1) * taps;
         let start = ipos - (half_taps as isize - 1);
 
         let mut acc = 0.0_f32;
         for k in 0..taps {
             let idx = (start + k as isize).rem_euclid(BUF_LEN as isize) as usize;
-            acc += self.buf[ch][idx] * table[base + k];
+            let w0 = table[base0 + k];
+            let w1 = table[base1 + k];
+            acc += self.buf[ch][idx] * (w0 + phase_frac * (w1 - w0));
         }
         acc
     }

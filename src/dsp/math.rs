@@ -136,6 +136,12 @@ pub fn fill_window(window: &mut [f32], size: usize, kind: WindowType) {
 
 /// Normalize analysis & synthesis windows for unity-gain overlap-add (OLA),
 /// following `Math/PhaseVocoderRoutines.c::ScaleWindows()`.
+///
+/// The analysis window uses the exact SoundHack window (preserving spectral
+/// main-lobe/side-lobe character, including the VonHann `0.50 - 0.40*cos` quirk),
+/// while the synthesis window is smoothly tapered to exact 0.0 at the endpoints
+/// (true Hann taper) so phase/magnitude modifications never introduce hop-boundary
+/// step discontinuities (buffer-underrun-like crackle).
 pub fn build_cola_windows(
     analysis: &mut [f32],
     synthesis: &mut [f32],
@@ -144,16 +150,20 @@ pub fn build_cola_windows(
     kind: WindowType,
 ) {
     fill_window(analysis, fft_size, kind);
-    synthesis[..fft_size].copy_from_slice(&analysis[..fft_size]);
+    let denom = (fft_size.saturating_sub(1)).max(1) as f32;
+    for i in 0..fft_size {
+        // Pure zero-endpoint Hann synthesis taper
+        synthesis[i] = 0.5 * (1.0 - (TAU * (i as f32) / denom).cos());
+    }
 
-    // Compute exact OLA power sum at hop spacing so unmodified STFT is unity gain.
-    let mut sum_sq = 0.0_f32;
+    // Normalize synthesis window for exact unity-gain OLA across the hop grid.
+    let mut sum_prod = 0.0_f32;
     let mut i = 0;
     while i < fft_size {
-        sum_sq += analysis[i] * synthesis[i];
+        sum_prod += analysis[i] * synthesis[i];
         i += hop;
     }
-    let inv = if sum_sq > 1e-9 { 1.0 / sum_sq } else { 1.0 };
+    let inv = if sum_prod > 1e-9 { 1.0 / sum_prod } else { 1.0 };
     for s in &mut synthesis[..fft_size] {
         *s *= inv;
     }

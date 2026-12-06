@@ -186,15 +186,28 @@ impl PhaseVocoder {
                     self.out_mag[..=half].copy_from_slice(&self.mag[..=half]);
                     self.out_dphase[..=half].copy_from_slice(&self.inst_dphase[..=half]);
                 } else {
-                    for k in 0..=half {
-                        let dst = ((k as f32) * pitch_ratio + 0.5) as usize;
-                        if dst <= half && self.mag[k] > 1e-12 {
-                            // Keep dominant partial's phase velocity when multiple bins collide
-                            if self.mag[k] > self.out_mag[dst] {
-                                self.out_dphase[dst] = self.inst_dphase[k] * pitch_ratio;
-                            }
-                            self.out_mag[dst] += self.mag[k];
+                    // Continuous pull-mapping (`src = dst / pitch_ratio`) with linear
+                    // magnitude interpolation so pitch-up (+12 st) never leaves empty
+                    // odd bins or tears the window main lobe.
+                    let inv_ratio = 1.0 / pitch_ratio;
+                    for dst in 0..=half {
+                        let src_f = (dst as f32) * inv_ratio;
+                        let s0 = src_f.floor() as usize;
+                        if s0 >= half {
+                            continue;
                         }
+                        let frac = src_f - (s0 as f32);
+                        let m0 = self.mag[s0];
+                        let m1 = self.mag[s0 + 1];
+                        let mag_interp = m0 + frac * (m1 - m0);
+                        self.out_mag[dst] = mag_interp;
+                        // Inherit instantaneous phase velocity from the stronger neighbor
+                        let dp_src = if m0 >= m1 {
+                            self.inst_dphase[s0]
+                        } else {
+                            self.inst_dphase[s0 + 1]
+                        };
+                        self.out_dphase[dst] = dp_src * pitch_ratio;
                     }
                 }
 

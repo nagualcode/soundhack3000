@@ -295,7 +295,74 @@ fn kemar_binaural_produces_interaural_differences() {
 }
 
 #[test]
+fn rhodes_chord_has_no_buffer_crackle() {
+    let sr = 48000.0_f32;
+    let total = 48000usize;
+    let mut in_l = vec![0.0_f32; total];
+    let mut in_r = vec![0.0_f32; total];
+    let freqs = [220.0_f32, 277.18, 329.63, 440.0];
+    for i in 0..total {
+        let t = i as f32 / sr;
+        let env = (t / 0.01).min(1.0) * (-t * 1.2).exp();
+        let mut s = 0.0_f32;
+        for &f in &freqs {
+            s += (core::f32::consts::TAU * f * t).sin() * 0.15;
+        }
+        in_l[i] = s * env;
+        in_r[i] = s * env;
+    }
+
+    let names = [
+        "Glass Cathedral",
+        "Spectral Mist Pad",
+        "Polansky USIM Ghost",
+        "Irregular LCM Swarm",
+        "Percussion Skeleton",
+        "Pure Pitched Mist",
+    ];
+
+    let mut engine = SoundHackEngine::new();
+    engine.set_sample_rate(sr);
+    let params = Soundhack3000Params::default();
+    let mut out_l = vec![0.0_f32; total];
+    let mut out_r = vec![0.0_f32; total];
+
+    for &name in &names {
+        let preset = FACTORY_PRESETS.iter().find(|p| p.name == name).unwrap();
+        apply_preset(&params, preset);
+        engine.reset();
+        let mut pos = 0;
+        while pos < total {
+            let end = (pos + 512).min(total);
+            engine.process_block(
+                &in_l[pos..end],
+                &in_r[pos..end],
+                &mut out_l[pos..end],
+                &mut out_r[pos..end],
+                &params,
+                None,
+            );
+            pos = end;
+        }
+        let slice = &out_l[4096..];
+        let rms = (slice.iter().map(|x| x * x).sum::<f32>() / slice.len() as f32).sqrt();
+        let mut d2_sq = 0.0_f32;
+        for i in 2..slice.len() {
+            let d2 = slice[i] - 2.0 * slice[i - 1] + slice[i - 2];
+            d2_sq += d2 * d2;
+        }
+        let d2_rms = (d2_sq / (slice.len() - 2) as f32).sqrt();
+        let ratio_db = 20.0 * (d2_rms.max(1e-9) / rms.max(1e-9)).log10();
+        assert!(
+            ratio_db < -35.0,
+            "preset {name} has excessive HF crackle ({ratio_db:+.1} dB)"
+        );
+    }
+}
+
+#[test]
 fn variable_block_sizes_and_sample_rates_are_safe() {
+
     let rates = [44100.0_f32, 48000.0, 96000.0];
     let blocks = [32usize, 64, 127, 512, 1024, 2048];
     let params = Soundhack3000Params::default();

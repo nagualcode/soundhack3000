@@ -101,11 +101,19 @@ impl SpectralExtractor {
             );
 
             // Compute and store ONLY the newest instantaneous frequency per bin
+            let expected_per_bin = (hop_size as f32) * TAU / (fft_size as f32);
             for k in 0..=half {
-                let ph = if self.mag[k] <= 1e-12 { 0.0 } else { self.phase[k] };
-                let dp = wrap_phase(self.prev_phase[ch][k] - ph);
-                self.prev_phase[ch][k] = ph;
-                let freq = (dp * cycles_frame + (k as f32) * cycles_band).abs();
+                let ph = self.phase[k];
+                let expected = (k as f32) * expected_per_bin;
+                let freq = if self.mag[k] <= 1e-6 {
+                    // Below noise floor: keep nominal bin frequency so silent bins don't
+                    // trigger spurious ±pi phase-jump transients
+                    (k as f32) * cycles_band
+                } else {
+                    let dev = wrap_phase((ph - self.prev_phase[ch][k]) - expected);
+                    self.prev_phase[ch][k] = ph;
+                    ((expected + dev) * cycles_frame).abs()
+                };
                 self.inst_freq_ring[ch][cur][k] = freq;
             }
 

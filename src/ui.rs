@@ -1,16 +1,17 @@
-//! Modern Bauhaus egui interface for SoundHack 3000.
+//! Modern Bauhaus × Classic SoundHack egui interface for SoundHack 3000.
 //!
-//! Aesthetic principles:
-//! - Warm archival paper canvas (#F4F1EA), matte ink black (#141414) structural grid
-//! - Three primary Bauhaus accents: Red (#D63226), Blue (#1D5BB5), Yellow (#E8B322)
-//! - Zero wasted space, generous mouse & touch hit areas, tactile geometric rotary knobs
-//! - Top 7-module Bauhaus selector switches seamlessly between all SoundHack processors
-//! - Live geometric visualizer: STFT spectrum, KEMAR 360° binaural radar, or sinc curve
-//! - Large iconic circular Bauhaus Red FREEZE performance button + PANIC reset
+//! Visual tribute to Tom Erbe's original SoundHack plugins (`++bubbler`, `++pitchdelay`,
+//! `++matrix`, `++phasor`) and iconic open-ring SoundHack logo:
+//! - Crisp light paper canvas (#F7F6F2) & matte ink black (#121214) structural rings/pills
+//! - Iconic SoundHack open-ring logo emblem + double-bordered pill title bar
+//! - Original SoundHack organic pastel palette per processor & knob position
+//!   (terracotta peach -> sage green -> turquoise -> periwinkle lavender)
+//! - Signature SoundHack open-ring rotary knobs with orbiting pastel indicator dot
+//! - Rounded pill toggles & steppers, live visualizer, and large FREEZE / PANIC controls
 
 use std::sync::Arc;
-use truce::prelude::*;
 use egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use truce::prelude::*;
 use truce_egui::EguiEditor;
 
 use crate::dsp::{SPECTRUM_BARS, UiTelemetry};
@@ -18,21 +19,57 @@ use crate::params::*;
 use crate::presets::{FACTORY_PRESETS, apply_preset};
 
 pub const EDITOR_WIDTH: u32 = 900;
-pub const EDITOR_HEIGHT: u32 = 480;
+pub const EDITOR_HEIGHT: u32 = 488;
 
-// Modern Bauhaus palette
-const BG_PAPER: Color32 = Color32::from_rgb(244, 241, 234);     // #F4F1EA warm archival paper
-const BG_CARD: Color32 = Color32::from_rgb(250, 248, 243);      // #FAF8F3 crisp panel surface
-const BG_SCOPE: Color32 = Color32::from_rgb(22, 22, 24);        // #161618 deep matte ink scope
-const INK_BLACK: Color32 = Color32::from_rgb(20, 20, 22);       // #141416 primary ink
-const INK_MUTED: Color32 = Color32::from_rgb(108, 105, 98);     // #6C6962 secondary label
-const GRID_LINE: Color32 = Color32::from_rgb(210, 205, 195);    // #D2CDC3 hairline grid
+// SoundHack × Modern Bauhaus Palette (sampled from original SoundHack plugin UIs)
+const BG_PAPER: Color32 = Color32::from_rgb(246, 245, 241);      // #F6F5F1 clean archival white
+const BG_CARD: Color32 = Color32::from_rgb(255, 255, 255);       // #FFFFFF crisp card surface
+const BG_SCOPE: Color32 = Color32::from_rgb(18, 19, 21);         // #121315 deep matte scope
+const INK_BLACK: Color32 = Color32::from_rgb(18, 18, 20);        // #121214 primary ink
+const INK_MUTED: Color32 = Color32::from_rgb(104, 102, 98);      // #686662 secondary ink
+const KNOB_DISC: Color32 = Color32::from_rgb(152, 152, 154);     // #98989A SoundHack grey dial core
 
-const BAUHAUS_RED: Color32 = Color32::from_rgb(214, 50, 38);    // #D63226 performance / Freeze
-const BAUHAUS_BLUE: Color32 = Color32::from_rgb(29, 91, 181);   // #1D5BB5 primary accent
-const BAUHAUS_YELLOW: Color32 = Color32::from_rgb(232, 179, 34);// #E8B322 secondary accent
+// Original SoundHack pastel control tones
+const SH_TURQUOISE: Color32 = Color32::from_rgb(126, 201, 201);  // #7EC9C9 ++bubbler cyan
+const SH_ROSE: Color32 = Color32::from_rgb(201, 93, 139);        // #C95D8B ++pitchdelay rose
+const SH_TERRACOTTA: Color32 = Color32::from_rgb(164, 93, 84);   // #A45D54 ++matrix terracotta
+const SH_SAGE: Color32 = Color32::from_rgb(146, 194, 150);       // #92C296 knob sage green
+const SH_TEAL: Color32 = Color32::from_rgb(30, 132, 168);        // #1E84A8 ++phasor ocean blue
+const SH_LAVENDER: Color32 = Color32::from_rgb(150, 162, 214);   // #96A2D6 knob periwinkle
+const SH_PEACH: Color32 = Color32::from_rgb(200, 155, 130);      // #C89B82 knob warm peach
+const SH_ALERT_RED: Color32 = Color32::from_rgb(204, 68, 58);    // #CC443A freeze/panic active
+
+const MODULE_COLORS: [Color32; 7] = [
+    SH_TURQUOISE,  // 0: PVOC
+    SH_ROSE,       // 1: MUTATE
+    SH_TERRACOTTA, // 2: DYNAMICS
+    SH_SAGE,       // 3: EXTRACT
+    SH_TEAL,       // 4: BINAURAL
+    SH_LAVENDER,   // 5: CONVOLVE
+    SH_PEACH,      // 6: VARISPEED
+];
 
 use Soundhack3000ParamsParamId as P;
+
+/// Smoothly interpolate the iconic SoundHack knob dot color across normalized value [0..1]:
+/// Peach (#C89B82) -> Sage (#92C296) -> Turquoise (#7EC9C9) -> Periwinkle Lavender (#96A2D6)
+fn soundhack_dot_color(norm: f32) -> Color32 {
+    let t = norm.clamp(0.0, 1.0);
+    let lerp = |a: Color32, b: Color32, u: f32| -> Color32 {
+        Color32::from_rgb(
+            (a.r() as f32 + (b.r() as f32 - a.r() as f32) * u) as u8,
+            (a.g() as f32 + (b.g() as f32 - a.g() as f32) * u) as u8,
+            (a.b() as f32 + (b.b() as f32 - a.b() as f32) * u) as u8,
+        )
+    };
+    if t < 0.35 {
+        lerp(SH_PEACH, SH_SAGE, t / 0.35)
+    } else if t < 0.70 {
+        lerp(SH_SAGE, SH_TURQUOISE, (t - 0.35) / 0.35)
+    } else {
+        lerp(SH_TURQUOISE, SH_LAVENDER, (t - 0.70) / 0.30)
+    }
+}
 
 pub fn create_editor(
     params: Arc<Soundhack3000Params>,
@@ -44,7 +81,6 @@ pub fn create_editor(
         params,
         (EDITOR_WIDTH, EDITOR_HEIGHT),
         move |ui: &mut egui::Ui, ctx: &PluginContext<Soundhack3000Params>| {
-            // Configure crisp light Bauhaus visuals (including ComboBox surfaces)
             let visuals = ui.visuals_mut();
             visuals.override_text_color = Some(INK_BLACK);
             visuals.panel_fill = BG_PAPER;
@@ -53,10 +89,10 @@ pub fn create_editor(
             visuals.widgets.noninteractive.bg_fill = BG_CARD;
             visuals.widgets.inactive.weak_bg_fill = BG_CARD;
             visuals.widgets.inactive.bg_fill = BG_CARD;
-            visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, INK_BLACK);
-            visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(235, 231, 222);
-            visuals.widgets.hovered.bg_fill = Color32::from_rgb(235, 231, 222);
-            visuals.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, INK_BLACK);
+            visuals.widgets.inactive.bg_stroke = Stroke::new(1.5_f32, INK_BLACK);
+            visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(236, 235, 230);
+            visuals.widgets.hovered.bg_fill = Color32::from_rgb(236, 235, 230);
+            visuals.widgets.hovered.bg_stroke = Stroke::new(1.8_f32, INK_BLACK);
             visuals.widgets.active.weak_bg_fill = BG_PAPER;
             visuals.widgets.active.bg_fill = BG_PAPER;
             visuals.widgets.open.weak_bg_fill = BG_CARD;
@@ -65,41 +101,38 @@ pub fn create_editor(
             let full_rect = ui.max_rect();
             ui.painter().rect_filled(full_rect, 0.0, BG_PAPER);
 
-            // Outer Bauhaus structural margin
             let pad = 14.0;
             let inner = full_rect.shrink(pad);
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
 
-            // ── 1. HEADER BAR (Logo + Bauhaus geometric mark + Preset selector + PANIC) ──
-            draw_header(&mut ui, ctx, &telemetry, &mut selected_preset);
+            let proc_idx = ctx.processor.value().clamp(0, 6) as usize;
+            let mod_color = MODULE_COLORS[proc_idx];
+
+            // ── 1. HEADER BAR: SoundHack Emblem + Pill Title + Presets + Meters + PANIC ──
+            draw_header(&mut ui, ctx, &telemetry, proc_idx, mod_color, &mut selected_preset);
             ui.add_space(10.0);
 
-            // ── 2. 7-PROCESSOR BAUHAUS MODULE SELECTOR ──
+            // ── 2. 7-PROCESSOR MODULE SELECTOR ──
             draw_processor_tabs(&mut ui, ctx);
             ui.add_space(10.0);
 
-            // ── 3. MAIN WORKSPACE: Left Visualizer + Right Performance/Global, Bottom Controls ──
-            let proc_idx = ctx.processor.value().clamp(0, 6) as usize;
-
+            // ── 3. MIDDLE ROW: Visualizer (left) + Global / Freeze Performance (right) ──
             ui.horizontal(|ui| {
-                // Left: Live Bauhaus Visualizer (560 x 175)
-                let viz_size = Vec2::new(560.0, 172.0);
-                draw_visualizer(ui, ctx, &telemetry, proc_idx, viz_size);
+                let viz_size = Vec2::new(556.0, 174.0);
+                draw_visualizer(ui, ctx, &telemetry, proc_idx, mod_color, viz_size);
 
                 ui.add_space(12.0);
 
-                // Right: Performance & Global Panel (FREEZE red circle + Mix / Output / FFT / Window)
-                let right_w = (inner.width() - 560.0 - 12.0).max(260.0);
-                draw_global_performance_panel(ui, ctx, proc_idx, Vec2::new(right_w, 172.0));
+                let right_w = (inner.width() - 556.0 - 12.0).max(260.0);
+                draw_global_performance_panel(ui, ctx, proc_idx, mod_color, Vec2::new(right_w, 174.0));
             });
 
             ui.add_space(10.0);
 
             // ── 4. ACTIVE PROCESSOR PARAMETER DECK ──
-            let deck_h = (inner.bottom() - ui.cursor().top()).max(160.0);
-            draw_processor_deck(&mut ui, ctx, proc_idx, Vec2::new(inner.width(), deck_h));
+            let deck_h = (inner.bottom() - ui.cursor().top()).max(162.0);
+            draw_processor_deck(&mut ui, ctx, proc_idx, mod_color, Vec2::new(inner.width(), deck_h));
 
-            // Request repaint for smooth live visualizer & meters
             ui.ctx().request_repaint();
         },
     );
@@ -107,64 +140,99 @@ pub fn create_editor(
     Box::new(editor)
 }
 
+/// Draw the iconic SoundHack open-ring emblem (tribute to `logo.jpg`).
+fn draw_soundhack_logo(p: &egui::Painter, center: Pos2, radius: f32, accent: Color32) {
+    // Thick outer black ring open at top-right (~-65° to ~-15° in screen coords)
+    let start = (-10.0_f32).to_radians();
+    let end = (290.0_f32).to_radians();
+    draw_arc_rounded(p, center, radius, start, end, radius * 0.34, INK_BLACK);
+
+    // Floating white/accent dot in the top-right gap (-40 deg)
+    let dot_ang = (-40.0_f32).to_radians();
+    let dot_pos = Pos2::new(
+        center.x + radius * dot_ang.cos(),
+        center.y + radius * dot_ang.sin(),
+    );
+    let dot_r = radius * 0.22;
+    p.circle_filled(dot_pos, dot_r, accent);
+    p.circle_stroke(dot_pos, dot_r, Stroke::new(1.8_f32, INK_BLACK));
+
+    // Inner white circle with black outline and iconic "0"
+    let inner_r = radius * 0.56;
+    p.circle_filled(center, inner_r, BG_CARD);
+    p.circle_stroke(center, inner_r, Stroke::new(1.8_f32, INK_BLACK));
+    p.text(
+        Pos2::new(center.x, center.y + 0.5),
+        Align2::CENTER_CENTER,
+        "0",
+        FontId::proportional(radius * 0.72),
+        INK_BLACK,
+    );
+}
+
 fn draw_header(
     ui: &mut egui::Ui,
     ctx: &PluginContext<Soundhack3000Params>,
     telemetry: &UiTelemetry,
+    proc_idx: usize,
+    mod_color: Color32,
     selected_preset: &mut Option<usize>,
 ) {
-    let h = 42.0;
+    let h = 44.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
     let p = ui.painter();
 
-    // Bottom thick Bauhaus structural rule
+    // Bottom crisp rule
     p.line_segment(
         [Pos2::new(rect.left(), rect.bottom()), Pos2::new(rect.right(), rect.bottom())],
-        Stroke::new(2.0_f32, INK_BLACK),
+        Stroke::new(1.8_f32, INK_BLACK),
     );
 
-    // Bauhaus geometric triad mark (Red circle, Yellow triangle, Blue square)
+    // 1. Iconic SoundHack logo emblem (homage to logo.jpg)
     let cy = rect.center().y - 2.0;
-    let x0 = rect.left() + 10.0;
-    p.circle_filled(Pos2::new(x0, cy), 8.0, BAUHAUS_RED);
-    p.add(egui::Shape::convex_polygon(
-        vec![
-            Pos2::new(x0 + 21.0, cy - 8.0),
-            Pos2::new(x0 + 29.0, cy + 8.0),
-            Pos2::new(x0 + 13.0, cy + 8.0),
-        ],
-        BAUHAUS_YELLOW,
-        Stroke::NONE,
-    ));
-    p.rect_filled(
-        Rect::from_center_size(Pos2::new(x0 + 42.0, cy), Vec2::splat(15.0)),
-        0.0,
-        BAUHAUS_BLUE,
+    draw_soundhack_logo(p, Pos2::new(rect.left() + 18.0, cy), 15.5, mod_color);
+
+    // 2. Classic SoundHack double-bordered pill header: [soundhack (pastel)] [++MODULE / 3000 (black)]
+    let pill_rect = Rect::from_min_size(Pos2::new(rect.left() + 44.0, cy - 16.0), Vec2::new(340.0, 32.0));
+    p.rect_filled(pill_rect, CornerRadius::same(16), BG_CARD);
+    p.rect_stroke(pill_rect, CornerRadius::same(16), Stroke::new(2.0_f32, INK_BLACK), StrokeKind::Inside);
+
+    let inner_pill = pill_rect.shrink(3.5);
+    p.rect_filled(inner_pill, CornerRadius::same(13), INK_BLACK);
+
+    // Left colored capsule ("soundhack") matching ++bubbler / ++pitchdelay / ++phasor
+    let left_cap = Rect::from_min_size(inner_pill.min, Vec2::new(124.0, inner_pill.height()));
+    p.rect_filled(left_cap, CornerRadius::same(13), mod_color);
+
+    let left_txt_col = if mod_color == SH_TEAL || mod_color == SH_TERRACOTTA || mod_color == SH_ROSE {
+        BG_CARD
+    } else {
+        INK_BLACK
+    };
+    p.text(
+        left_cap.center(),
+        Align2::CENTER_CENTER,
+        "soundhack",
+        FontId::proportional(15.5),
+        left_txt_col,
     );
 
-    // Title + subtitle
+    // Right dark half: "++<active module>  3000"
+    let mod_tag = format!("++{}  3000", PROCESSOR_NAMES[proc_idx].to_lowercase());
     p.text(
-        Pos2::new(x0 + 62.0, cy - 1.0),
+        Pos2::new(left_cap.right() + 12.0, inner_pill.center().y),
         Align2::LEFT_CENTER,
-        "SOUNDHACK 3000",
-        FontId::proportional(20.0),
-        INK_BLACK,
-    );
-    p.text(
-        Pos2::new(x0 + 240.0, cy + 1.0),
-        Align2::LEFT_CENTER,
-        "JARDIM SONORO",
-        FontId::proportional(10.5),
-        INK_MUTED,
+        mod_tag,
+        FontId::proportional(14.5),
+        BG_CARD,
     );
 
-    // Right side controls: Preset selector + Mini I/O meters + PANIC button
+    // 3. Right controls: Preset selector + SoundHack circular I/O meters + PANIC pill
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(
-        Pos2::new(rect.right() - 410.0, rect.top() + 4.0),
+        Pos2::new(rect.right() - 424.0, rect.top() + 5.0),
         Pos2::new(rect.right(), rect.bottom() - 6.0),
     )));
     child.horizontal(|ui| {
-        // Preset dropdown
         let cur_label = selected_preset
             .and_then(|i| FACTORY_PRESETS.get(i))
             .map(|pr| format!("{} — {}", pr.category, pr.name))
@@ -172,7 +240,7 @@ fn draw_header(
 
         egui::ComboBox::from_id_salt("sh3k_presets")
             .selected_text(egui::RichText::new(cur_label).size(11.5).color(INK_BLACK))
-            .width(220.0)
+            .width(226.0)
             .show_ui(ui, |ui| {
                 for (idx, preset) in FACTORY_PRESETS.iter().enumerate() {
                     let label = format!("[{}] {}", preset.category, preset.name);
@@ -186,26 +254,25 @@ fn draw_header(
 
         ui.add_space(10.0);
 
-        // Compact IN / OUT RMS bar meters
         let in_rms = UiTelemetry::load_f32(&telemetry.in_rms);
         let out_rms = UiTelemetry::load_f32(&telemetry.out_rms);
-        draw_mini_meter(ui, "IN", in_rms, BAUHAUS_BLUE);
+        draw_mini_meter(ui, "IN", in_rms, SH_SAGE);
         ui.add_space(4.0);
-        draw_mini_meter(ui, "OUT", out_rms, BAUHAUS_YELLOW);
+        draw_mini_meter(ui, "OUT", out_rms, SH_TURQUOISE);
 
         ui.add_space(10.0);
 
-        // PANIC button
+        // PANIC pill button
         let panic_on = ctx.panic.value();
-        let (prect, presp) = ui.allocate_exact_size(Vec2::new(62.0, 26.0), Sense::click());
-        let bg = if panic_on { BAUHAUS_RED } else { INK_BLACK };
-        ui.painter().rect_filled(prect, CornerRadius::same(2), bg);
+        let (prect, presp) = ui.allocate_exact_size(Vec2::new(66.0, 26.0), Sense::click());
+        let bg = if panic_on { SH_ALERT_RED } else { INK_BLACK };
+        ui.painter().rect_filled(prect, CornerRadius::same(13), bg);
         ui.painter().text(
             prect.center(),
             Align2::CENTER_CENTER,
             "PANIC",
             FontId::proportional(11.0),
-            BG_PAPER,
+            BG_CARD,
         );
         if presp.clicked() {
             let next = !panic_on;
@@ -230,14 +297,19 @@ fn draw_mini_meter(ui: &mut egui::Ui, label: &str, rms: f32, color: Color32) {
         Pos2::new(rect.left(), rect.top() + 13.0),
         Pos2::new(rect.right(), rect.bottom() - 2.0),
     );
-    p.rect_filled(bar_rect, 1.0, GRID_LINE);
+    p.rect_filled(bar_rect, CornerRadius::same(4), INK_BLACK);
     let db = 20.0 * rms.max(1e-5).log10();
     let frac = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
-    let fill = Rect::from_min_max(
-        bar_rect.min,
-        Pos2::new(bar_rect.left() + bar_rect.width() * frac, bar_rect.max.y),
-    );
-    p.rect_filled(fill, 1.0, if frac > 0.92 { BAUHAUS_RED } else { color });
+    if frac > 0.02 {
+        let fill = Rect::from_min_max(
+            bar_rect.min + Vec2::splat(1.5),
+            Pos2::new(
+                bar_rect.left() + 1.5 + (bar_rect.width() - 3.0) * frac,
+                bar_rect.max.y - 1.5,
+            ),
+        );
+        p.rect_filled(fill, CornerRadius::same(2), if frac > 0.92 { SH_ALERT_RED } else { color });
+    }
 }
 
 fn draw_processor_tabs(ui: &mut egui::Ui, ctx: &PluginContext<Soundhack3000Params>) {
@@ -245,53 +317,53 @@ fn draw_processor_tabs(ui: &mut egui::Ui, ctx: &PluginContext<Soundhack3000Param
     let total_w = ui.available_width();
     let gap = 6.0;
     let tab_w = (total_w - gap * 6.0) / 7.0;
-    let tab_h = 46.0;
+    let tab_h = 44.0;
 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for i in 0..7 {
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, tab_h), Sense::click());
             let is_active = i == active;
-            let accent = match i {
-                0 | 4 => BAUHAUS_BLUE,
-                1 | 5 => BAUHAUS_RED,
-                _ => BAUHAUS_YELLOW,
-            };
+            let accent = MODULE_COLORS[i];
 
             let p = ui.painter();
             if is_active {
-                p.rect_filled(rect, CornerRadius::same(2), INK_BLACK);
-                // Top Bauhaus accent bar
-                let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 4.0));
-                p.rect_filled(bar, 0.0, accent);
+                p.rect_filled(rect, CornerRadius::same(10), INK_BLACK);
+                let strip = Rect::from_min_size(
+                    Pos2::new(rect.left() + 8.0, rect.top() + 3.0),
+                    Vec2::new(rect.width() - 16.0, 4.0),
+                );
+                p.rect_filled(strip, CornerRadius::same(2), accent);
             } else {
                 let bg = if resp.hovered() {
-                    Color32::from_rgb(235, 231, 222)
+                    Color32::from_rgb(236, 235, 230)
                 } else {
                     BG_CARD
                 };
-                p.rect_filled(rect, CornerRadius::same(2), bg);
-                p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0_f32, GRID_LINE), StrokeKind::Inside);
-                // Subtle top accent dot
-                p.circle_filled(Pos2::new(rect.left() + 9.0, rect.top() + 9.0), 3.0, accent);
+                p.rect_filled(rect, CornerRadius::same(10), bg);
+                p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.4_f32, INK_BLACK), StrokeKind::Inside);
+                // Signature SoundHack pastel dot with black ring
+                let dot_c = Pos2::new(rect.left() + 12.0, rect.top() + 12.0);
+                p.circle_filled(dot_c, 4.0, accent);
+                p.circle_stroke(dot_c, 4.0, Stroke::new(1.2_f32, INK_BLACK));
             }
 
-            let title_col = if is_active { BG_PAPER } else { INK_BLACK };
+            let title_col = if is_active { BG_CARD } else { INK_BLACK };
             let sub_col = if is_active {
-                Color32::from_rgb(190, 186, 178)
+                Color32::from_rgb(196, 194, 188)
             } else {
                 INK_MUTED
             };
 
             p.text(
-                Pos2::new(rect.center().x, rect.top() + 19.0),
+                Pos2::new(rect.center().x, rect.top() + 18.0),
                 Align2::CENTER_CENTER,
                 PROCESSOR_NAMES[i],
-                FontId::proportional(12.5),
+                FontId::proportional(12.0),
                 title_col,
             );
             p.text(
-                Pos2::new(rect.center().x, rect.top() + 35.0),
+                Pos2::new(rect.center().x, rect.top() + 33.0),
                 Align2::CENTER_CENTER,
                 PROCESSOR_SUBTITLES[i],
                 FontId::proportional(9.2),
@@ -312,45 +384,42 @@ fn draw_visualizer(
     ctx: &PluginContext<Soundhack3000Params>,
     telemetry: &UiTelemetry,
     proc_idx: usize,
+    mod_color: Color32,
     size: Vec2,
 ) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter();
 
-    p.rect_filled(rect, CornerRadius::same(2), BG_SCOPE);
-    p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.5_f32, INK_BLACK), StrokeKind::Inside);
+    p.rect_filled(rect, CornerRadius::same(8), BG_SCOPE);
+    p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.8_f32, INK_BLACK), StrokeKind::Inside);
 
-    // Subtle geometric grid
     for g in 1..4 {
         let y = rect.top() + rect.height() * (g as f32) * 0.25;
         p.line_segment(
-            [Pos2::new(rect.left() + 8.0, y), Pos2::new(rect.right() - 8.0, y)],
-            Stroke::new(0.5_f32, Color32::from_rgb(48, 48, 52)),
+            [Pos2::new(rect.left() + 10.0, y), Pos2::new(rect.right() - 10.0, y)],
+            Stroke::new(0.6_f32, Color32::from_rgb(44, 46, 50)),
         );
     }
 
     match proc_idx {
         4 => {
-            // KEMAR Binaural 360° geometric radar
+            // KEMAR Binaural 360° radar
             let center = rect.center();
             let radius = rect.height() * 0.39;
-            p.circle_stroke(center, radius, Stroke::new(1.2_f32, Color32::from_rgb(75, 75, 80)));
-            p.circle_stroke(center, radius * 0.55, Stroke::new(0.8_f32, Color32::from_rgb(55, 55, 60)));
-            // Crosshairs
+            p.circle_stroke(center, radius, Stroke::new(1.4_f32, Color32::from_rgb(76, 78, 84)));
+            p.circle_stroke(center, radius * 0.55, Stroke::new(0.8_f32, Color32::from_rgb(56, 58, 64)));
             p.line_segment(
                 [Pos2::new(center.x - radius - 10.0, center.y), Pos2::new(center.x + radius + 10.0, center.y)],
-                Stroke::new(0.8_f32, Color32::from_rgb(60, 60, 65)),
+                Stroke::new(0.8_f32, Color32::from_rgb(60, 62, 68)),
             );
             p.line_segment(
                 [Pos2::new(center.x, center.y - radius - 10.0), Pos2::new(center.x, center.y + radius + 10.0)],
-                Stroke::new(0.8_f32, Color32::from_rgb(60, 60, 65)),
+                Stroke::new(0.8_f32, Color32::from_rgb(60, 62, 68)),
             );
 
-            // Listener head silhouette (geometric circle + nose)
-            p.circle_filled(center, 11.0, BG_PAPER);
-            p.circle_filled(Pos2::new(center.x, center.y - 12.0), 3.0, BAUHAUS_YELLOW);
+            p.circle_filled(center, 11.0, BG_CARD);
+            p.circle_filled(Pos2::new(center.x, center.y - 12.0), 3.0, SH_SAGE);
 
-            // Active sound source dot (azimuth 0° = front/up, clockwise)
             let az = UiTelemetry::load_f32(&telemetry.live_azimuth);
             let elev = ctx.bin_elevation.value();
             let elev_r = match elev {
@@ -360,20 +429,20 @@ fn draw_visualizer(
             };
             let rad = (az - 90.0).to_radians();
             let src_pos = Pos2::new(center.x + elev_r * rad.cos(), center.y + elev_r * rad.sin());
-            p.line_segment([center, src_pos], Stroke::new(2.0_f32, BAUHAUS_BLUE));
-            p.circle_filled(src_pos, 9.0, BAUHAUS_RED);
-            p.circle_stroke(src_pos, 13.0, Stroke::new(1.5_f32, BAUHAUS_YELLOW));
+            p.line_segment([center, src_pos], Stroke::new(2.0_f32, SH_TURQUOISE));
+            p.circle_filled(src_pos, 8.5, SH_ROSE);
+            p.circle_stroke(src_pos, 12.0, Stroke::new(1.5_f32, SH_PEACH));
 
             p.text(
                 Pos2::new(rect.left() + 14.0, rect.top() + 16.0),
                 Align2::LEFT_CENTER,
                 format!("KEMAR HRTF  AZ {:05.1}°  {}", az, ELEVATION_NAMES[elev.clamp(0, 2) as usize]),
                 FontId::monospace(11.0),
-                BG_PAPER,
+                BG_CARD,
             );
         }
         6 => {
-            // Windowed-Sinc Varispeed kernel & rate indicator
+            // Windowed-Sinc Varispeed curve
             let rate = UiTelemetry::load_f32(&telemetry.live_varispeed).clamp(0.25, 4.0);
             let mid_y = rect.center().y + 12.0;
             let amp = rect.height() * 0.34;
@@ -393,7 +462,7 @@ fn draw_visualizer(
                 let py = mid_y - sinc * win * amp;
                 pts.push(Pos2::new(px, py));
             }
-            p.add(egui::Shape::line(pts, Stroke::new(2.2_f32, BAUHAUS_YELLOW)));
+            p.add(egui::Shape::line(pts, Stroke::new(2.4_f32, SH_PEACH)));
             p.text(
                 Pos2::new(rect.left() + 14.0, rect.top() + 16.0),
                 Align2::LEFT_CENTER,
@@ -403,11 +472,11 @@ fn draw_visualizer(
                     VARISPEED_QUALITY_NAMES[ctx.vari_quality.value().clamp(0, 2) as usize]
                 ),
                 FontId::monospace(11.0),
-                BG_PAPER,
+                BG_CARD,
             );
         }
         _ => {
-            // Live 64-band Bauhaus geometric spectrum analyzer
+            // Live 64-band spectrum analyzer colored with the active module's pastel tone
             let pad_x = 14.0;
             let pad_y = 26.0;
             let plot = Rect::from_min_max(
@@ -427,13 +496,13 @@ fn draw_visualizer(
                     Pos2::new(x + bar_w, plot.bottom()),
                 );
                 let col = if frozen {
-                    BAUHAUS_RED
+                    SH_ROSE
                 } else if v > 0.78 {
-                    BAUHAUS_YELLOW
+                    SH_PEACH
                 } else {
-                    BAUHAUS_BLUE
+                    mod_color
                 };
-                p.rect_filled(bar, 0.0, col);
+                p.rect_filled(bar, 1.0, col);
             }
 
             let fft_str = FFT_SIZE_NAMES[ctx.fft_size.value().clamp(0, 3) as usize];
@@ -450,7 +519,7 @@ fn draw_visualizer(
                 Align2::LEFT_CENTER,
                 header,
                 FontId::monospace(10.5),
-                if frozen { BAUHAUS_RED } else { BG_PAPER },
+                if frozen { SH_ROSE } else { BG_CARD },
             );
         }
     }
@@ -460,54 +529,58 @@ fn draw_global_performance_panel(
     ui: &mut egui::Ui,
     ctx: &PluginContext<Soundhack3000Params>,
     proc_idx: usize,
+    mod_color: Color32,
     size: Vec2,
 ) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(2), BG_CARD);
-    p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.2_f32, INK_BLACK), StrokeKind::Inside);
+    p.rect_filled(rect, CornerRadius::same(8), BG_CARD);
+    p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.8_f32, INK_BLACK), StrokeKind::Inside);
 
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(10.0)));
 
     child.vertical(|ui| {
         ui.horizontal(|ui| {
-            // Left: Large iconic Bauhaus Red circular FREEZE / CAPTURE button
+            // Left: Large iconic circular FREEZE / CAPTURE button with SoundHack thick black ring
             let freeze_on = ctx.freeze.value();
-            let btn_size = Vec2::new(86.0, 98.0);
+            let btn_size = Vec2::new(88.0, 102.0);
             let (brect, bresp) = ui.allocate_exact_size(btn_size, Sense::click());
-            let center = Pos2::new(brect.center().x, brect.top() + 39.0);
+            let center = Pos2::new(brect.center().x, brect.top() + 40.0);
             let radius = 31.0;
 
-            if freeze_on {
-                ui.painter().circle_filled(center, radius, BAUHAUS_RED);
-                ui.painter().circle_stroke(center, radius + 4.0, Stroke::new(2.0_f32, INK_BLACK));
+            let fill = if freeze_on {
+                SH_ALERT_RED
+            } else if bresp.hovered() {
+                SH_ROSE
             } else {
-                let fill = if bresp.hovered() {
-                    Color32::from_rgb(232, 92, 82)
-                } else {
-                    BAUHAUS_RED
-                };
-                ui.painter().circle_filled(center, radius, fill);
-            }
+                mod_color
+            };
+            ui.painter().circle_filled(center, radius, fill);
+            ui.painter().circle_stroke(center, radius, Stroke::new(3.5_f32, INK_BLACK));
 
             let label_txt = match proc_idx {
                 1 => "CAPTURE",
                 5 => "CAP IR",
                 _ => "FREEZE",
             };
+            let txt_col = if freeze_on || fill == SH_ROSE || fill == SH_TEAL || fill == SH_TERRACOTTA {
+                BG_CARD
+            } else {
+                INK_BLACK
+            };
             ui.painter().text(
                 center,
                 Align2::CENTER_CENTER,
                 if freeze_on { "HELD" } else { label_txt },
                 FontId::proportional(11.5),
-                BG_PAPER,
+                txt_col,
             );
             ui.painter().text(
                 Pos2::new(center.x, brect.bottom() - 8.0),
                 Align2::CENTER_CENTER,
                 if freeze_on { "ACTIVE" } else { "HOLD / LOCK" },
                 FontId::proportional(9.5),
-                if freeze_on { BAUHAUS_RED } else { INK_MUTED },
+                if freeze_on { SH_ALERT_RED } else { INK_MUTED },
             );
 
             if bresp.clicked() {
@@ -518,19 +591,17 @@ fn draw_global_performance_panel(
 
             ui.add_space(10.0);
 
-            // Mix & Output Gain knobs
-            bauhaus_knob(ui, ctx, P::Mix, "MIX", BAUHAUS_BLUE, 84.0);
-            ui.add_space(6.0);
-            bauhaus_knob(ui, ctx, P::OutputGain, "OUTPUT", INK_BLACK, 84.0);
+            soundhack_knob(ui, ctx, P::Mix, "mix", 86.0);
+            ui.add_space(4.0);
+            soundhack_knob(ui, ctx, P::OutputGain, "output", 86.0);
         });
 
-        ui.add_space(12.0);
+        ui.add_space(10.0);
 
-        // Bottom row of Global panel: FFT Size & Window Type selectors
         ui.horizontal(|ui| {
-            bauhaus_stepper(ui, ctx, P::FftSize, "FFT", &FFT_SIZE_NAMES, 130.0);
+            soundhack_stepper(ui, ctx, P::FftSize, "FFT", &FFT_SIZE_NAMES, 132.0);
             ui.add_space(8.0);
-            bauhaus_stepper(ui, ctx, P::Window, "WINDOW", &WINDOW_NAMES, 142.0);
+            soundhack_stepper(ui, ctx, P::Window, "WINDOW", &WINDOW_NAMES, 144.0);
         });
     });
 }
@@ -539,169 +610,183 @@ fn draw_processor_deck(
     ui: &mut egui::Ui,
     ctx: &PluginContext<Soundhack3000Params>,
     proc_idx: usize,
+    mod_color: Color32,
     size: Vec2,
 ) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(2), BG_CARD);
-    p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.5_f32, INK_BLACK), StrokeKind::Inside);
+    p.rect_filled(rect, CornerRadius::same(8), BG_CARD);
+    p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.8_f32, INK_BLACK), StrokeKind::Inside);
 
-    // Section title strip
+    // Classic SoundHack dark header bar with pastel module accent pill
     let strip = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 28.0));
-    p.rect_filled(strip, 0.0, INK_BLACK);
+    p.rect_filled(
+        strip,
+        CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 },
+        INK_BLACK,
+    );
+    let badge = Rect::from_min_size(
+        Pos2::new(strip.left() + 8.0, strip.top() + 5.0),
+        Vec2::new(28.0, 18.0),
+    );
+    p.rect_filled(badge, CornerRadius::same(9), mod_color);
+    let badge_txt = if mod_color == SH_TEAL || mod_color == SH_TERRACOTTA || mod_color == SH_ROSE {
+        BG_CARD
+    } else {
+        INK_BLACK
+    };
     p.text(
-        Pos2::new(strip.left() + 12.0, strip.center().y),
+        badge.center(),
+        Align2::CENTER_CENTER,
+        format!("0{}", proc_idx + 1),
+        FontId::monospace(10.5),
+        badge_txt,
+    );
+    p.text(
+        Pos2::new(badge.right() + 10.0, strip.center().y),
         Align2::LEFT_CENTER,
         format!(
-            "0{}  //  {} — {}",
-            proc_idx + 1,
-            PROCESSOR_NAMES[proc_idx],
+            "++{}  —  {}",
+            PROCESSOR_NAMES[proc_idx].to_lowercase(),
             PROCESSOR_SUBTITLES[proc_idx].to_uppercase()
         ),
         FontId::monospace(11.5),
-        BG_PAPER,
+        BG_CARD,
     );
 
     let body = Rect::from_min_max(
         Pos2::new(rect.left() + 14.0, strip.bottom() + 14.0),
-        Pos2::new(rect.right() - 14.0, rect.bottom() - 12.0),
+        Pos2::new(rect.right() - 14.0, rect.bottom() - 10.0),
     );
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
 
     match proc_idx {
         0 => {
-            // PVOC: Phase Vocoder
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
-                bauhaus_knob(ui, ctx, P::PvocPitch, "PITCH SHIFT", BAUHAUS_BLUE, 88.0);
-                bauhaus_knob(ui, ctx, P::PvocSmear, "SMEAR", BAUHAUS_YELLOW, 88.0);
-                bauhaus_knob(ui, ctx, P::PvocGateRatio, "GATE MASK", BAUHAUS_RED, 88.0);
-                bauhaus_knob(ui, ctx, P::PvocMinAmp, "MIN AMP", INK_BLACK, 88.0);
+                soundhack_knob(ui, ctx, P::PvocPitch, "pitch shift", 92.0);
+                soundhack_knob(ui, ctx, P::PvocSmear, "smear", 92.0);
+                soundhack_knob(ui, ctx, P::PvocGateRatio, "gate mask", 92.0);
+                soundhack_knob(ui, ctx, P::PvocMinAmp, "min amp", 92.0);
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
-                    ui.add_space(16.0);
-                    bauhaus_toggle(ui, ctx, P::PvocPhaseLock, "PHASE LOCK", BAUHAUS_BLUE, 130.0);
+                    ui.add_space(26.0);
+                    soundhack_toggle(ui, ctx, P::PvocPhaseLock, "phase lock", mod_color, 134.0);
                 });
             });
         }
         1 => {
-            // MUTATE: Spectral Mutation
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
                 ui.vertical(|ui| {
-                    ui.add_space(4.0);
-                    bauhaus_stepper(ui, ctx, P::MutType, "MUTATION", &MUTATE_TYPE_NAMES, 155.0);
+                    ui.add_space(2.0);
+                    soundhack_stepper(ui, ctx, P::MutType, "MUTATION", &MUTATE_TYPE_NAMES, 158.0);
                     ui.add_space(8.0);
-                    bauhaus_stepper(ui, ctx, P::MutSource, "TARGET", &MUTATE_SOURCE_NAMES, 155.0);
+                    soundhack_stepper(ui, ctx, P::MutSource, "TARGET", &MUTATE_SOURCE_NAMES, 158.0);
                     ui.add_space(8.0);
-                    bauhaus_toggle(ui, ctx, P::MutAbsolute, "ABSOLUTE MODE", BAUHAUS_RED, 155.0);
+                    soundhack_toggle(ui, ctx, P::MutAbsolute, "absolute mode", mod_color, 158.0);
                 });
                 ui.add_space(8.0);
-                bauhaus_knob(ui, ctx, P::MutOmega, "OMEGA", BAUHAUS_RED, 86.0);
-                bauhaus_knob(ui, ctx, P::MutPersist, "PERSISTENCE", BAUHAUS_BLUE, 86.0);
-                bauhaus_knob(ui, ctx, P::MutDeltaEmph, "DELTA EMPH", BAUHAUS_YELLOW, 86.0);
-                bauhaus_knob(ui, ctx, P::MutDelayMs, "SELF DELAY", INK_BLACK, 86.0);
+                soundhack_knob(ui, ctx, P::MutOmega, "omega", 90.0);
+                soundhack_knob(ui, ctx, P::MutPersist, "persistence", 90.0);
+                soundhack_knob(ui, ctx, P::MutDeltaEmph, "delta emph", 90.0);
+                soundhack_knob(ui, ctx, P::MutDelayMs, "self delay", 90.0);
             });
         }
         2 => {
-            // DYNAMICS: Spectral Dynamics
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
+                ui.spacing_mut().item_spacing.x = 10.0;
                 ui.vertical(|ui| {
-                    ui.add_space(4.0);
-                    bauhaus_stepper(ui, ctx, P::DynMode, "MODE", &DYNAMICS_MODE_NAMES, 145.0);
+                    ui.add_space(2.0);
+                    soundhack_stepper(ui, ctx, P::DynMode, "MODE", &DYNAMICS_MODE_NAMES, 148.0);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        bauhaus_toggle(ui, ctx, P::DynBelow, "BELOW", BAUHAUS_BLUE, 69.0);
-                        bauhaus_toggle(ui, ctx, P::DynRelative, "REL", BAUHAUS_YELLOW, 69.0);
+                        soundhack_toggle(ui, ctx, P::DynBelow, "below", mod_color, 70.0);
+                        soundhack_toggle(ui, ctx, P::DynRelative, "rel", SH_SAGE, 70.0);
                     });
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        bauhaus_toggle(ui, ctx, P::DynAverage, "AVG 4F", INK_BLACK, 69.0);
-                        bauhaus_toggle(ui, ctx, P::DynGroup, "1/3 OCT", BAUHAUS_RED, 69.0);
+                        soundhack_toggle(ui, ctx, P::DynAverage, "avg 4f", SH_TURQUOISE, 70.0);
+                        soundhack_toggle(ui, ctx, P::DynGroup, "1/3 oct", SH_LAVENDER, 70.0);
                     });
                 });
                 ui.add_space(6.0);
-                bauhaus_knob(ui, ctx, P::DynThresh, "THRESHOLD", BAUHAUS_RED, 80.0);
-                bauhaus_knob(ui, ctx, P::DynFactor, "FACTOR", BAUHAUS_BLUE, 80.0);
-                bauhaus_knob(ui, ctx, P::DynTimeMs, "TIME", BAUHAUS_YELLOW, 80.0);
-                bauhaus_knob(ui, ctx, P::DynLowHz, "LOW BAND", INK_BLACK, 80.0);
-                bauhaus_knob(ui, ctx, P::DynHighHz, "HIGH BAND", INK_BLACK, 80.0);
+                soundhack_knob(ui, ctx, P::DynThresh, "threshold", 84.0);
+                soundhack_knob(ui, ctx, P::DynFactor, "factor", 84.0);
+                soundhack_knob(ui, ctx, P::DynTimeMs, "time", 84.0);
+                soundhack_knob(ui, ctx, P::DynLowHz, "low band", 84.0);
+                soundhack_knob(ui, ctx, P::DynHighHz, "high band", 84.0);
             });
         }
         3 => {
-            // EXTRACT: Spectral Extraction
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 20.0;
-                bauhaus_knob(ui, ctx, P::ExtBalance, "STEADY ↔ TRANS", BAUHAUS_YELLOW, 92.0);
-                bauhaus_knob(ui, ctx, P::ExtSteadDev, "STEADY DEV", BAUHAUS_BLUE, 92.0);
-                bauhaus_knob(ui, ctx, P::ExtTransDev, "TRANS DEV", BAUHAUS_RED, 92.0);
-                bauhaus_knob(ui, ctx, P::ExtFrames, "FRAMES", INK_BLACK, 92.0);
+                soundhack_knob(ui, ctx, P::ExtBalance, "steady ↔ trans", 96.0);
+                soundhack_knob(ui, ctx, P::ExtSteadDev, "steady dev", 96.0);
+                soundhack_knob(ui, ctx, P::ExtTransDev, "trans dev", 96.0);
+                soundhack_knob(ui, ctx, P::ExtFrames, "frames", 96.0);
             });
         }
         4 => {
-            // BINAURAL: KEMAR HRTF
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
-                bauhaus_knob(ui, ctx, P::BinAzimuth, "AZIMUTH", BAUHAUS_RED, 92.0);
-                bauhaus_knob(ui, ctx, P::BinOrbitHz, "ORBIT SPEED", BAUHAUS_BLUE, 92.0);
-                bauhaus_knob(ui, ctx, P::BinWidth, "WIDTH", BAUHAUS_YELLOW, 92.0);
+                soundhack_knob(ui, ctx, P::BinAzimuth, "azimuth", 96.0);
+                soundhack_knob(ui, ctx, P::BinOrbitHz, "orbit speed", 96.0);
+                soundhack_knob(ui, ctx, P::BinWidth, "width", 96.0);
                 ui.add_space(10.0);
                 ui.vertical(|ui| {
-                    ui.add_space(16.0);
-                    bauhaus_stepper(ui, ctx, P::BinElevation, "ELEVATION", &ELEVATION_NAMES, 160.0);
+                    ui.add_space(26.0);
+                    soundhack_stepper(ui, ctx, P::BinElevation, "ELEVATION", &ELEVATION_NAMES, 162.0);
                 });
             });
         }
         5 => {
-            // CONVOLVE: Spectral Convolution & Ring-Convolve
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
                 ui.vertical(|ui| {
-                    ui.add_space(4.0);
-                    bauhaus_stepper(ui, ctx, P::ConvSource, "IMPULSE", &CONVOLVE_SOURCE_NAMES, 165.0);
+                    ui.add_space(2.0);
+                    soundhack_stepper(ui, ctx, P::ConvSource, "IMPULSE", &CONVOLVE_SOURCE_NAMES, 168.0);
                     ui.add_space(8.0);
-                    bauhaus_toggle(ui, ctx, P::ConvRingMod, "RING-CONVOLVE", BAUHAUS_RED, 165.0);
+                    soundhack_toggle(ui, ctx, P::ConvRingMod, "ring-convolve", SH_ROSE, 168.0);
                     ui.add_space(6.0);
-                    bauhaus_toggle(ui, ctx, P::ConvBrighten, "BRIGHTEN +6dB", BAUHAUS_YELLOW, 165.0);
+                    soundhack_toggle(ui, ctx, P::ConvBrighten, "brighten +6dB", mod_color, 168.0);
                 });
                 ui.add_space(12.0);
-                bauhaus_knob(ui, ctx, P::ConvDelayMs, "DELAY / PITCH", BAUHAUS_BLUE, 90.0);
-                bauhaus_knob(ui, ctx, P::ConvDecay, "DENSITY", INK_BLACK, 90.0);
+                soundhack_knob(ui, ctx, P::ConvDelayMs, "delay / pitch", 94.0);
+                soundhack_knob(ui, ctx, P::ConvDecay, "density", 94.0);
             });
         }
         _ => {
-            // VARISPEED: Windowed-Sinc Varispeed
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
-                bauhaus_knob(ui, ctx, P::VariPitch, "PITCH / RATE", BAUHAUS_YELLOW, 88.0);
-                bauhaus_knob(ui, ctx, P::VariLfoRate, "LFO RATE", BAUHAUS_BLUE, 88.0);
-                bauhaus_knob(ui, ctx, P::VariLfoDepth, "LFO DEPTH", BAUHAUS_BLUE, 88.0);
-                bauhaus_knob(ui, ctx, P::VariFeedback, "FEEDBACK", BAUHAUS_RED, 88.0);
+                soundhack_knob(ui, ctx, P::VariPitch, "pitch / rate", 92.0);
+                soundhack_knob(ui, ctx, P::VariLfoRate, "lfo rate", 92.0);
+                soundhack_knob(ui, ctx, P::VariLfoDepth, "lfo depth", 92.0);
+                soundhack_knob(ui, ctx, P::VariFeedback, "feedback", 92.0);
                 ui.add_space(10.0);
                 ui.vertical(|ui| {
-                    ui.add_space(16.0);
-                    bauhaus_stepper(ui, ctx, P::VariQuality, "SINC QUALITY", &VARISPEED_QUALITY_NAMES, 145.0);
+                    ui.add_space(26.0);
+                    soundhack_stepper(ui, ctx, P::VariQuality, "SINC QUALITY", &VARISPEED_QUALITY_NAMES, 148.0);
                 });
             });
         }
     }
 }
 
-/// Custom tactile Bauhaus rotary knob with generous hit area (includes label + value).
-fn bauhaus_knob(
+/// Signature SoundHack open-ring rotary knob (homage to `++bubbler` / `++pitchdelay` / `++phasor`):
+/// Thick black ring with an orbiting gap containing a black-outlined pastel dot, grey inner disc
+/// displaying the crisp readout, and bold lowercase label underneath.
+fn soundhack_knob(
     ui: &mut egui::Ui,
     ctx: &PluginContext<Soundhack3000Params>,
     id: P,
     label: &str,
-    accent: Color32,
     width: f32,
 ) {
-    let height = 98.0;
+    let height = 104.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
     let norm = (ctx.get_param(id) as f32).clamp(0.0, 1.0);
 
-    // Drag interaction (vertical drag + shift fine-tune + double-click reset)
     if resp.drag_started() {
         ctx.begin_edit(id);
     }
@@ -723,38 +808,39 @@ fn bauhaus_knob(
     }
 
     let p = ui.painter();
-    let radius = (width * 0.34).min(26.0);
-    let center = Pos2::new(rect.center().x, rect.top() + radius + 12.0);
+    let ring_r = (width * 0.36).min(30.0);
+    let center = Pos2::new(rect.center().x, rect.top() + ring_r + 8.0);
 
-    // Track arc (270 deg sweep: 135° to 405°)
+    // Angle of the orbiting pastel dot (135° to 405°, i.e. 270° sweep)
     let start_ang = 135.0_f32.to_radians();
     let sweep = 270.0_f32.to_radians();
-    draw_arc(p, center, radius + 4.5, start_ang, start_ang + sweep, 3.0, GRID_LINE);
-    if norm > 0.002 {
-        draw_arc(p, center, radius + 4.5, start_ang, start_ang + sweep * norm, 3.5, accent);
-    }
+    let dot_ang = start_ang + sweep * norm;
+    let gap_half = 24.0_f32.to_radians();
 
-    // Solid Bauhaus dial face
-    p.circle_filled(center, radius, BG_PAPER);
-    p.circle_stroke(center, radius, Stroke::new(1.8_f32, INK_BLACK));
+    // Thick black open ring wrapping around the other ~312°
+    let arc_start = dot_ang + gap_half;
+    let arc_end = dot_ang + core::f32::consts::TAU - gap_half;
+    draw_arc_rounded(p, center, ring_r, arc_start, arc_end, 6.0, INK_BLACK);
 
-    // Crisp pointer line
-    let ang = start_ang + sweep * norm;
-    let p_in = Pos2::new(center.x + (radius * 0.25) * ang.cos(), center.y + (radius * 0.25) * ang.sin());
-    let p_out = Pos2::new(center.x + (radius * 0.85) * ang.cos(), center.y + (radius * 0.85) * ang.sin());
-    p.line_segment([p_in, p_out], Stroke::new(2.4_f32, INK_BLACK));
-    p.circle_filled(center, 2.5, accent);
+    // Orbiting pastel indicator dot (color shifts smoothly like original SoundHack plugins!)
+    let dot_pos = Pos2::new(center.x + ring_r * dot_ang.cos(), center.y + ring_r * dot_ang.sin());
+    let dot_col = soundhack_dot_color(norm);
+    p.circle_filled(dot_pos, 5.2, dot_col);
+    p.circle_stroke(dot_pos, 5.2, Stroke::new(1.8_f32, INK_BLACK));
 
-    // Formatted plain value + uppercase label (truce's "%" formatter multiplies by 100,
-    // while our % parameters are already in plain 0..100 / -100..100 range).
+    // Inner SoundHack medium-grey disc
+    let disc_r = ring_r * 0.64;
+    p.circle_filled(center, disc_r, KNOB_DISC);
+
+    // Plain formatted value centered on the dial (crisp white-halo / high-contrast readout)
     let pid: u32 = id.into();
     let plain = ctx.params().get_plain(pid).unwrap_or(norm as f64);
     let is_pct = ctx
         .params()
         .param_infos()
         .into_iter()
-        .find(|p| p.id == pid)
-        .map(|p| matches!(p.unit, ParamUnit::Percent))
+        .find(|info| info.id == pid)
+        .map(|info| matches!(info.unit, ParamUnit::Percent))
         .unwrap_or(false);
     let val_str = if is_pct {
         format!("{:.0}%", plain)
@@ -763,23 +849,30 @@ fn bauhaus_knob(
             .format_value(pid, plain)
             .unwrap_or_else(|| format!("{:.1}", plain))
     };
+
+    // High-contrast readable pill readout over the center disc
+    let readout_rect = Rect::from_center_size(center, Vec2::new(ring_r * 1.65, 18.0));
+    p.rect_filled(readout_rect, CornerRadius::same(4), Color32::from_rgba_unmultiplied(255, 255, 255, 220));
     p.text(
-        Pos2::new(rect.center().x, center.y + radius + 14.0),
+        center,
         Align2::CENTER_CENTER,
         val_str,
         FontId::monospace(10.5),
         INK_BLACK,
     );
+
+    // Lowercase bold SoundHack-style label below
     p.text(
-        Pos2::new(rect.center().x, center.y + radius + 28.0),
+        Pos2::new(rect.center().x, center.y + ring_r + 16.0),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(9.5),
-        INK_MUTED,
+        FontId::proportional(11.0),
+        INK_BLACK,
     );
 }
 
-fn draw_arc(
+/// Draw a thick rounded-cap arc (used for the SoundHack logo & open-ring knobs).
+fn draw_arc_rounded(
     p: &egui::Painter,
     center: Pos2,
     radius: f32,
@@ -788,7 +881,7 @@ fn draw_arc(
     width: f32,
     color: Color32,
 ) {
-    let steps = 28;
+    let steps = 36;
     let mut pts = Vec::with_capacity(steps + 1);
     for i in 0..=steps {
         let t = i as f32 / steps as f32;
@@ -796,10 +889,16 @@ fn draw_arc(
         pts.push(Pos2::new(center.x + radius * a.cos(), center.y + radius * a.sin()));
     }
     p.add(egui::Shape::line(pts, Stroke::new(width, color)));
+    // Rounded end-caps
+    let cap_r = width * 0.5;
+    let p0 = Pos2::new(center.x + radius * start_rad.cos(), center.y + radius * start_rad.sin());
+    let p1 = Pos2::new(center.x + radius * end_rad.cos(), center.y + radius * end_rad.sin());
+    p.circle_filled(p0, cap_r, color);
+    p.circle_filled(p1, cap_r, color);
 }
 
-/// Bauhaus multi-position selector: supports click to cycle AND vertical drag (1 notch per step).
-fn bauhaus_stepper(
+/// Multi-position rounded pill selector (click to cycle + vertical drag).
+fn soundhack_stepper(
     ui: &mut egui::Ui,
     ctx: &PluginContext<Soundhack3000Params>,
     id: P,
@@ -815,34 +914,33 @@ fn bauhaus_stepper(
     let p = ui.painter();
 
     let bg = if resp.hovered() {
-        Color32::from_rgb(236, 232, 224)
+        Color32::from_rgb(236, 235, 230)
     } else {
-        BG_PAPER
+        BG_CARD
     };
-    p.rect_filled(rect, CornerRadius::same(2), bg);
-    p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.2_f32, INK_BLACK), StrokeKind::Inside);
+    p.rect_filled(rect, CornerRadius::same(16), bg);
+    p.rect_stroke(rect, CornerRadius::same(16), Stroke::new(1.6_f32, INK_BLACK), StrokeKind::Inside);
 
     p.text(
-        Pos2::new(rect.left() + 8.0, rect.top() + 9.0),
+        Pos2::new(rect.left() + 12.0, rect.top() + 9.0),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(8.5),
+        FontId::proportional(8.2),
         INK_MUTED,
     );
     p.text(
-        Pos2::new(rect.left() + 8.0, rect.bottom() - 10.0),
+        Pos2::new(rect.left() + 12.0, rect.bottom() - 10.0),
         Align2::LEFT_CENTER,
         options[cur],
-        FontId::proportional(11.5),
+        FontId::proportional(11.2),
         INK_BLACK,
     );
-    // Step indicator dots on right
     p.text(
-        Pos2::new(rect.right() - 8.0, rect.center().y),
+        Pos2::new(rect.right() - 12.0, rect.center().y),
         Align2::RIGHT_CENTER,
         format!("{}/{}", cur + 1, count),
         FontId::monospace(9.5),
-        BAUHAUS_BLUE,
+        SH_TEAL,
     );
 
     if resp.clicked() {
@@ -864,8 +962,8 @@ fn bauhaus_stepper(
     }
 }
 
-/// Bauhaus geometric toggle button with generous hit area.
-fn bauhaus_toggle(
+/// Classic SoundHack rounded pill toggle button (like `just` / `tempolock` / `LR > MS`).
+fn soundhack_toggle(
     ui: &mut egui::Ui,
     ctx: &PluginContext<Soundhack3000Params>,
     id: P,
@@ -878,23 +976,20 @@ fn bauhaus_toggle(
     let p = ui.painter();
 
     if on {
-        p.rect_filled(rect, CornerRadius::same(2), accent);
-        p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.2_f32, INK_BLACK), StrokeKind::Inside);
+        p.rect_filled(rect, CornerRadius::same(14), accent);
+        p.rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.8_f32, INK_BLACK), StrokeKind::Inside);
     } else {
         let bg = if resp.hovered() {
-            Color32::from_rgb(236, 232, 224)
+            Color32::from_rgb(236, 235, 230)
         } else {
-            BG_PAPER
+            BG_CARD
         };
-        p.rect_filled(rect, CornerRadius::same(2), bg);
-        p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.2_f32, GRID_LINE), StrokeKind::Inside);
+        p.rect_filled(rect, CornerRadius::same(14), bg);
+        p.rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.5_f32, INK_BLACK), StrokeKind::Inside);
     }
 
-    let text_col = if on && accent != BAUHAUS_YELLOW {
-        BG_PAPER
-    } else {
-        INK_BLACK
-    };
+    let dark_bg = on && (accent == SH_TEAL || accent == SH_TERRACOTTA || accent == SH_ROSE);
+    let text_col = if dark_bg { BG_CARD } else { INK_BLACK };
     p.text(
         rect.center(),
         Align2::CENTER_CENTER,

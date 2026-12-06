@@ -1,0 +1,17 @@
+[vendor]
+name = "Jardim Sonoro"
+id = "com.jardimsonoro"
+url = "https://github.com/nagualcode/soundhack3000"
+au_manufacturer = "JdSn"
+
+[[plugin]]
+name = "SoundHack 3000"
+bundle_id = "soundhack3000"
+crate = "soundhack3000"
+category = "effect"
+description = """SoundHack 3000 brings Tom Erbe's classic electroacoustic SoundHack processors together in one modern real-time plugin: Phase Vocoder, Spectral Mutation, Spectral Dynamics, Spectral Extraction, KEMAR Binaural, Spectral Convolution, and Windowed-Sinc Varispeed."""
+fourcc = "Sh3k"
+au3_subtype = "Sh33"
+au_tag = "Effects"
+vst3_subcategory = "Tools"
+au3_name = "SoundHack 3000 (AUv3)"

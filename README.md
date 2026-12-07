@@ -1,12 +1,7 @@
 # SoundHack 3000
 
-*Seven classic electroacoustic spectral machines from 1991, unified inside one modern Bauhaus instrument.*
+*Seven classic electroacoustic spectral machines.*
 
-<p align="left">
-  <a class="bmc" href="https://buymeacoffee.com/jardimsonoro" rel="noopener">
-    <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" width="217" height="60" loading="lazy">
-  </a>
-</p>
 
 **Formats:** AU (macOS) · VST3 · CLAP · Standalone &nbsp;|&nbsp; **Platforms:** macOS (Apple Silicon) · Windows (x86_64) · Linux (x86_64)
 
